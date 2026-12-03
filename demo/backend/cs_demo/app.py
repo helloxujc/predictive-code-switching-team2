@@ -8,7 +8,8 @@ Configuration (environment variables):
   CS_DEMO_CKPT_NAME         which ko_train checkpoint: "best" (default) or "step6000"
   CS_DEMO_BASELINE          baseline asset file (default baseline_xlmr_en-ko.json)
   CS_DEMO_ASSETS_DIR        baseline asset folder (default project/demo/backend/assets)
-  CS_DEMO_REPLAY_DIR        replay files (default project/demo/demo_data)
+  CS_DEMO_REPLAY_SELECTION  replay rows per pair (default project/demo/demo_data/replay_selection.json)
+  CS_DEMO_TEST_ROWS         local test rows that hold their text (default demo/backend/assets/test_rows.jsonl)
   CS_DEMO_ALLOW_UNTRAINED   "1": serve random heads when a checkpoint is missing (development only)
   CS_DEMO_SUGGEST           "0" disables /suggest; "1" (default) loads its LM (a second XLM-R, fp16 on a GPU) in the
                             background at startup, so the first suggestion does not wait for it
@@ -18,26 +19,24 @@ Configuration (environment variables):
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from .pipeline import DEMO_DIR, LANG_NAME, PAIR_BY_NAME, PAIR_NAMES
+from .pipeline import LANG_NAME, PAIR_BY_NAME, PAIR_NAMES
 from .predictor import Predictor
+from .replay import TEST_ROWS_FILE, ReplayBuilder, ReplayError, load_selection
 
 log = logging.getLogger("cs_demo")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 MAX_TEXT = 2000
-REPLAY_DIR = Path(os.environ.get("CS_DEMO_REPLAY_DIR", DEMO_DIR / "demo_data"))
 ModelName = Literal["xlmr", "mbert", "baseline"]
 PairName = Literal[tuple(PAIR_NAMES)]  # type: ignore[valid-type]
 
@@ -143,9 +142,9 @@ class ModelStatus(BaseModel):
 
 
 class ReplayStatus(BaseModel):
-    pairs: list[str]
-    fingerprint: str | None = Field(description="XLM-R checkpoint the replay files were generated with")
-    stale: bool = Field(description="true if that is not the XLM-R checkpoint being served: rerun build_replay.py")
+    pairs: list[str] = Field(description="pairs with rows in replay_selection.json")
+    rows: dict[str, list[int]] = Field(description="the selected test rows per pair")
+    test_rows: bool = Field(description="the local test_rows.jsonl (sentence text) exists; build_assets.py writes it")
 
 
 class HealthOut(BaseModel):
@@ -159,6 +158,7 @@ class HealthOut(BaseModel):
 # ---------------------------------------------------------------- state
 class State:
     predictor: Predictor
+    replay: ReplayBuilder
     suggester = None
     suggest_enabled = True
     suggest_lock = threading.Lock()
@@ -168,13 +168,8 @@ state = State()
 
 
 def replay_status():
-    meta_file = REPLAY_DIR / "replay_meta.json"
-    meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
-    pairs = sorted(p for p in PAIR_NAMES if (REPLAY_DIR / f"replay_{p}.json").exists())
-    xlmr = state.predictor.models.get("xlmr")
-    served = xlmr.fingerprint if xlmr else None
-    fp = meta.get("fingerprint")
-    return ReplayStatus(pairs=pairs, fingerprint=fp, stale=bool(pairs) and (fp is None or fp != served))
+    sel = load_selection()
+    return ReplayStatus(pairs=sorted(p for p, ids in sel.items() if ids), rows=sel, test_rows=TEST_ROWS_FILE.exists())
 
 
 @asynccontextmanager
@@ -182,14 +177,14 @@ async def lifespan(app):
     names = [m.strip() for m in os.environ.get("CS_DEMO_MODELS", "xlmr,mbert").split(",") if m.strip()]
     allow = os.environ.get("CS_DEMO_ALLOW_UNTRAINED", "0") == "1"
     state.predictor = Predictor.load(names, allow_untrained=allow)
+    state.replay = ReplayBuilder(state.predictor)
     state.suggest_enabled = os.environ.get("CS_DEMO_SUGGEST", "1") != "0"
     if state.suggest_enabled and os.environ.get("CS_DEMO_SUGGEST_PRELOAD", "1") == "1":
         threading.Thread(target=_suggester, name="suggest-preload", daemon=True).start()
     rs = replay_status()
-    log.info("serving %s; replay pairs: %s", state.predictor.available, rs.pairs)
-    if rs.stale:
-        log.warning("replay files were generated with XLM-R checkpoint %s, not the one being served: "
-                    "rerun demo/backend/scripts/build_replay.py", rs.fingerprint)
+    log.info("serving %s; replay rows: %s", state.predictor.available, rs.rows)
+    if rs.pairs and not rs.test_rows:
+        log.warning("Replay needs %s: run demo/backend/scripts/build_assets.py once", TEST_ROWS_FILE)
     yield
 
 
@@ -262,12 +257,12 @@ def compare(req: CompareIn):
 
 @app.get("/replay/{pair}", response_model=list[ReplaySentence])
 def replay(pair: PairName):
-    """Test-set sentences for the Replay tab (demo/demo_data/replay_{pair}.json, written by build_replay.py)."""
+    """Test-set sentences for the Replay tab: the rows in replay_selection.json, scored by the served XLM-R."""
     _require_pair(pair)
-    f = REPLAY_DIR / f"replay_{pair}.json"
-    if not f.exists():
-        raise HTTPException(404, f"no replay sentences for {pair} (run demo/backend/scripts/build_replay.py)")
-    return json.loads(f.read_text())
+    try:
+        return state.replay.sentences(pair)
+    except ReplayError as e:
+        raise HTTPException(e.status, str(e))
 
 
 @app.post("/suggest", response_model=SuggestOut)

@@ -4,5 +4,8 @@ data/*.pkl
 data/*.pt
 checkpoints/
 demo/backend/assets/
+# Replay sentences are built on request from row numbers; never commit dataset text
+demo/demo_data/replay_*.json
+!demo/demo_data/replay_selection.json
 __pycache__/
 .pytest_cache/

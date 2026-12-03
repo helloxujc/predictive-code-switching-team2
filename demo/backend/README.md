@@ -16,24 +16,43 @@ demo/backend/
     models.py     MultiTaskModel, checkpoint loading + fingerprint, window scoring (cached per window)
     baseline.py   token-lookup baseline
     predictor.py  text -> per-word predictions (used by the API and the scripts)
+    replay.py     /replay: builds the Replay sentences from row numbers + local test rows
     suggest.py    /suggest: next-word suggestions (switch model picks the language, masked LM picks the word)
     splits.py     reproduces the notebook's train/val/test split (offline scripts only)
     app.py        FastAPI app
   scripts/        build_assets, build_replay, check_parity, stream
   tests/          preprocessing parity with the notebook + API contract
   assets/         generated: baseline + test rows (git-ignored: contains dataset text)
-demo/demo_data/   replay_{pair}.json + replay_meta.json (written by build_replay.py)
+demo/demo_data/   replay_selection.json: the Replay rows (row numbers only)
 ```
 
 ## Run the demo
 
-All commands are run from `project/`.
+Use two terminals, both starting in `project/`. Do the [one-time setup](#one-time-setup) first.
+
+**Terminal 1: the backend.** It loads the models in about 40 seconds; wait for `Application startup complete`.
 
 ```bash
-uv sync --extra demo
-uv run --extra demo uvicorn cs_demo.app:app --app-dir demo/backend --port 8000   # API, docs at :8000/docs
-cd demo/frontend && npm install && npm run dev                                   # UI; proxies the API to :8000
+uv sync --extra demo        # first time only
+uv run --extra demo uvicorn cs_demo.app:app --app-dir demo/backend --port 8000
 ```
+
+The API docs are at http://localhost:8000/docs. To check that Replay works (it builds the sentences from
+`replay_selection.json` and the local test rows), run this from any terminal:
+
+```bash
+curl -s localhost:8000/replay/en-ko | python3 -m json.tool
+```
+
+**Terminal 2: the frontend.** Open the address it prints, usually http://localhost:5173.
+
+```bash
+cd demo/frontend
+npm install                 # first time only
+npm run dev
+```
+
+Stop either server with Ctrl+C. Restart the backend after changing its code; it does not reload by itself.
 
 The frontend calls the real backend by default. `VITE_USE_MOCK=true npm run dev` switches it to the fake data in
 `src/mock`, and `VITE_API_URL` points the dev proxy at a backend that isn't on `localhost:8000`.
@@ -70,7 +89,7 @@ network access.
 | `POST /predict` | `{pair, text, model="xlmr"}` | `{words:[{w, lang, p_switch, dur_probs, switch, dur_bin, start, end}], next_lang, next, threshold, untrained}` |
 | `POST /compare` | `{pair, text, models?}` | `{words:[str], langs:[str], models:{baseline:[p], xlmr:[p], mbert:[p]}, thresholds, untrained}` |
 | `GET /replay/{pair}` | | `[{words:[str], langs:[str], gold_switch:[0/1], p_switch:[p], threshold, cs_type, row}]` |
-| `GET /health` | | served `pairs`; per model `loaded`, `untrained`, `threshold`, `pairs`, `step`, `val`, `fingerprint`; `replay: {pairs, fingerprint, stale}` |
+| `GET /health` | | served `pairs`; per model `loaded`, `untrained`, `threshold`, `pairs`, `step`, `val`, `fingerprint`; `replay: {pairs, rows, test_rows}` |
 | `POST /suggest` | `{pair, text, k=5}` | `{plain:[{w, lang, score}], aware:[...], p_next_other, next}`: next-word suggestions (Live typing) |
 | `GET /pairs` | | all 13 pairs with `available` |
 
@@ -93,21 +112,27 @@ network access.
 
 ## Replay data
 
-The p_switch values come from XLM-R, the same checkpoint `/predict` serves. Sentences come from the test split,
-single-turn rows only. **Regenerate the files after every retraining.** `/health` reports `replay.stale: true` and
-the server logs a warning when the files were made with a different checkpoint.
+The repository stores only test-row numbers, never dataset text: SwitchLingua's terms forbid redistributing any part
+of it, and the repository is public.
+
+- **Selection.** `demo/demo_data/replay_selection.json` (committed) lists the rows per pair, e.g.
+  `{"en-ko": [4734, 6144, 6081]}`.
+- **Text.** It comes from `demo/backend/assets/test_rows.jsonl`. Each person builds that file on their own machine
+  with `build_assets.py`, using their own dataset access; it is git-ignored.
+- **Scores.** On `GET /replay/{pair}`, the server builds the sentences and scores them with the XLM-R it serves, so
+  Replay always matches `/predict`. Nothing has to be regenerated after retraining. The results are cached until the
+  selection or the checkpoint changes.
+
+Choosing sentences (stop the server first on a 16 GB Mac; the script loads XLM-R too):
 
 ```bash
-# 1. list en-ko candidates: test row id, cs_type, switches caught by XLM-R, text
-uv run --extra demo python demo/backend/scripts/build_replay.py --list --n 30
-# 2. choose with the frontend team -> demo/demo_data/replay_selection.json, e.g. {"en-ko": [8787, 22, 29]}
-# 3. export demo/demo_data/replay_{pair}.json (+ replay_meta.json)
-uv run --extra demo python demo/backend/scripts/build_replay.py
+uv run --extra demo python demo/backend/scripts/build_replay.py --list --n 30   # candidates: hits, misses, false alarms
+# edit demo/demo_data/replay_selection.json
+uv run --extra demo python demo/backend/scripts/build_replay.py --show          # check the selection
 ```
 
-`--auto K` fills pairs that have no selection with K rows, spread over the cs_types and picked without looking at the
-predictions. The export refuses to run without the trained XLM-R checkpoint. The replay files contain SwitchLingua
-text, a gated dataset, so check its terms before pushing `demo/demo_data/` to a public repository.
+Selection edits take effect on the next request, with no server restart. `.gitignore` blocks
+`demo/demo_data/replay_*.json` (except the selection file), so exported sentence text can't be committed by accident.
 
 ## Streaming script (R-DELIV-2)
 

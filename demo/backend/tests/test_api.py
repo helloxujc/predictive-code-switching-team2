@@ -6,11 +6,15 @@ import tempfile
 
 import pytest
 
-REPLAY_TMP = tempfile.mkdtemp()
+TMP = tempfile.mkdtemp()
+SELECTION = os.path.join(TMP, "replay_selection.json")
+TEST_ROWS = os.path.join(TMP, "test_rows.jsonl")
 os.environ.setdefault("CS_DEMO_ALLOW_UNTRAINED", "1")
 os.environ.setdefault("CS_DEMO_MODELS", "xlmr")
 os.environ["CS_DEMO_CKPT_DIR"] = tempfile.mkdtemp()      # no checkpoint here: untrained heads
-os.environ["CS_DEMO_REPLAY_DIR"] = REPLAY_TMP
+os.environ["CS_DEMO_REPLAY_SELECTION"] = SELECTION
+os.environ["CS_DEMO_TEST_ROWS"] = TEST_ROWS
+os.environ["CS_DEMO_SUGGEST_PRELOAD"] = "0"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -46,7 +50,7 @@ def test_health_and_pairs(client):
     assert h["pairs"] == ["en-ko"]
     assert h["models"]["xlmr"]["loaded"] and h["models"]["xlmr"]["untrained"]
     assert h["models"]["baseline"]["pairs"] == ["en-ko"] and abs(h["models"]["baseline"]["threshold"] - 0.56) < 1e-9
-    assert h["replay"] == {"pairs": [], "fingerprint": None, "stale": False}
+    assert h["replay"] == {"pairs": [], "rows": {}, "test_rows": False}
     pairs = client.get("/pairs").json()
     assert len(pairs) == 13 and [p["pair"] for p in pairs if p["available"]] == ["en-ko"]
 
@@ -112,14 +116,29 @@ def test_validation_errors(client):
     assert client.post("/predict", json={"pair": "en-ko", "text": "hi", "model": "mbert"}).status_code == 404
 
 
-def test_replay_reads_the_exported_file(client):
-    assert client.get("/replay/en-ko").status_code == 404
-    s = {"words": ["오늘", "회의가", "있어서", "I"], "langs": ["ko", "ko", "ko", "en"], "gold_switch": [0, 0, 1, 0],
-         "p_switch": [0.1, 0.2, 0.95, 0.1], "threshold": 0.93, "cs_type": "intra", "row": 5}
-    with open(os.path.join(REPLAY_TMP, "replay_en-ko.json"), "w") as f:
-        json.dump([s], f)
-    with open(os.path.join(REPLAY_TMP, "replay_meta.json"), "w") as f:
-        json.dump({"model": "xlmr", "fingerprint": "abc"}, f)
-    assert client.get("/replay/en-ko").json() == [s]
+def test_replay_is_built_from_row_numbers(client):
+    with open(SELECTION, "w") as f:
+        json.dump({"en-ko": [5]}, f)
+    r = client.get("/replay/en-ko")
+    assert r.status_code == 503 and "build_assets.py" in r.json()["detail"]      # no local test rows yet
+    rows = [{"row": 5, "pair": "en-ko", "conversation_type": "single_turn", "cs_type": "Intrasentential",
+             "turns": ["오늘 회의가 있어서 I need to prepare the slides, 그래서 바빠요"]},
+            {"row": 9, "pair": "en-ko", "conversation_type": "multi-turn", "cs_type": "Intersentential",
+             "turns": ["안녕", "hi"]}]
+    with open(TEST_ROWS, "w") as f:
+        f.write("\n".join(json.dumps(r, ensure_ascii=False) for r in rows))
+    (s,) = client.get("/replay/en-ko").json()
+    assert s["row"] == 5 and s["cs_type"] == "intra" and s["words"][:4] == ["오늘", "회의가", "있어서", "I"]
+    assert s["langs"][:4] == ["ko", "ko", "ko", "en"] and s["gold_switch"][2] == 1 and s["gold_switch"][-1] == 0
+    assert len(s["p_switch"]) == len(s["words"]) and s["threshold"] == 0.5
+    live = post(client, "/predict", pair="en-ko", text=rows[0]["turns"][0])["words"]
+    assert s["p_switch"] == pytest.approx([w["p_switch"] for w in live], abs=1e-4)   # the same model as /predict
     h = client.get("/health").json()["replay"]
-    assert h["pairs"] == ["en-ko"] and h["stale"]          # made with another checkpoint than the one served
+    assert h == {"pairs": ["en-ko"], "rows": {"en-ko": [5]}, "test_rows": True}
+    with open(SELECTION, "w") as f:
+        json.dump({"en-ko": [9]}, f)                          # a multi-turn row is rejected with a reason
+    r = client.get("/replay/en-ko")
+    assert r.status_code == 500 and "single-turn" in r.json()["detail"]
+    with open(SELECTION, "w") as f:
+        json.dump({}, f)
+    assert client.get("/replay/en-ko").status_code == 404
