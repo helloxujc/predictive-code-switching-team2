@@ -200,3 +200,74 @@
   font-size: 14px;
   color: var(--red);
 }
+
+/* Left column: the sentence card and the suggestions card */
+.main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+/* Next-word suggestions */
+.sugg-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.sugg-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sugg-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-content: flex-start;
+}
+
+.sugg-list .sugg-title {
+  flex-basis: 100%;
+}
+
+.sugg {
+  font: inherit;
+  font-size: 18px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sugg.en {
+  color: var(--blue);
+}
+
+.sugg.other {
+  color: var(--orange);
+}
+
+.sugg:hover {
+  border-color: currentColor;
+}
+
+.sugg-list.aware .sugg:first-of-type {
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+.sugg-note {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .sugg-cols {
+    grid-template-columns: 1fr;
+  }
+}

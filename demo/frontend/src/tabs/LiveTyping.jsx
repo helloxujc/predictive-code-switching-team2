@@ -1,12 +1,11 @@
 import { useRef, useState } from "react";
-import { predict } from "../api";
+import { predict, suggest } from "../api";
 import { THRESHOLDS, DEMO_MODEL } from "../config";
 import ProbBar from "../components/ProbBar";
 import DurationChips from "../components/DurationChips";
 import { langName } from "../pairs";
 import "./LiveTyping.css";
 
-const THRESHOLD = THRESHOLDS[DEMO_MODEL];
 const DUR_LABELS = ["1–2", "3–6", "7+"];
 
 function argmax(arr) {
@@ -42,12 +41,25 @@ export default function LiveTyping({ pair }) {
   const [result, setResult] = useState(null); // {text, data}: the prediction and the text it is for
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(null);
+  const [sugg, setSugg] = useState(null); // {text, data}: next-word suggestions and the text they are for
+  const [suggError, setSuggError] = useState(null);
 
   const lastSent = useRef(""); // finished text of the last request
   const latestId = useRef(0); // id of the newest request
+  const inputRef = useRef(null);
 
   function handleChange(e) {
-    const newText = e.target.value;
+    updateText(e.target.value);
+  }
+
+  // Clicking a suggestion appends it as the next word, like autocomplete
+  function acceptSuggestion(word) {
+    const base = finishedText(text);
+    updateText(base === "" ? `${word} ` : `${base} ${word} `);
+    inputRef.current?.focus();
+  }
+
+  function updateText(newText) {
     setText(newText);
 
     const finished = finishedText(newText);
@@ -61,8 +73,20 @@ export default function LiveTyping({ pair }) {
       setResult(null);
       setPending(false);
       setError(null);
+      setSugg(null);
       return;
     }
+
+    // Suggestions come from a second, slower model: fetch them in parallel so the meter is not held up
+    suggest(pair, finished)
+      .then((data) => {
+        if (id !== latestId.current) return;
+        setSugg({ text: finished, data });
+        setSuggError(null);
+      })
+      .catch((err) => {
+        if (id === latestId.current) setSuggError(err.message);
+      });
 
     setPending(true);
     predict(pair, finished)
@@ -84,19 +108,23 @@ export default function LiveTyping({ pair }) {
   const data = result ? result.data : null;
   const predWords = data ? data.words : [];
   const last = predWords.length > 0 ? predWords[predWords.length - 1] : null;
+  // The checkpoint's own switch threshold (val-tuned, e.g. 0.93), as reported by the backend
+  const THRESHOLD = data?.threshold ?? THRESHOLDS[DEMO_MODEL];
   const otherLang = pair.split("-")[1];
-  const switchLikely = last !== null && last.p_switch >= THRESHOLD;
+  const switchLikely = last !== null && last.p_switch > THRESHOLD;
   const nextName = data ? langName(data.next_lang) : "";
   const durIdx = last ? argmax(last.dur_probs) : -1;
   const atWordEnd = /[\s.,!?;:]$/.test(text);
   const upToDate = result !== null && result.text === finishedText(text);
+  const suggUpToDate = sugg !== null && sugg.text === finishedText(text);
+  const pOther = sugg?.data.p_next_other;
 
   // Draw the typed text ourselves: color each piece the backend predicted
   const pieces = alignWords(text, predWords).map((piece, i) => {
     let cls = "word pending";
     if (piece.pred) {
       cls = piece.pred.lang === "en" ? "word en" : "word other";
-      if (piece.pred.p_switch >= THRESHOLD) cls += " switch";
+      if (piece.pred.p_switch > THRESHOLD) cls += " switch";
     }
     return (
       <span key={i} className={cls}>
@@ -107,6 +135,7 @@ export default function LiveTyping({ pair }) {
 
   return (
     <div className="live">
+      <div className="main-col">
       <div className="card">
         <h2 className="card-title">Type a mixed-language sentence</h2>
 
@@ -127,6 +156,7 @@ export default function LiveTyping({ pair }) {
             className="type-input"
             value={text}
             onChange={handleChange}
+            ref={inputRef}
             autoFocus
             spellCheck={false}
             aria-label="Type a mixed-language sentence"
@@ -140,6 +170,38 @@ export default function LiveTyping({ pair }) {
           <span><span className="dot other" />{langName(otherLang)}</span>
           <span>underline = predicted switch after this word</span>
         </div>
+      </div>
+
+      <div className={sugg && !suggUpToDate ? "card updating" : "card"}>
+        <h2 className="card-title">Next-word suggestions</h2>
+        {sugg ? (
+          <>
+            <div className="sugg-cols">
+              <SuggestionList
+                title="Language model only"
+                items={sugg.data.plain}
+                onPick={acceptSuggestion}
+              />
+              <SuggestionList
+                title="Switch-aware (our model picks the language)"
+                items={sugg.data.aware}
+                onPick={acceptSuggestion}
+                highlight
+              />
+            </div>
+            {pOther != null && (
+              <p className="sugg-note">
+                P(next word is in {langName(last?.lang === "en" ? otherLang : "en")}) = {pOther.toFixed(2)} ·
+                click a word to type it
+              </p>
+            )}
+          </>
+        ) : suggError ? (
+          <p className="error-text">Couldn’t get suggestions: {suggError}</p>
+        ) : (
+          <p className="empty">Finish a word to see suggestions.</p>
+        )}
+      </div>
       </div>
 
       <div className="side">
@@ -175,6 +237,24 @@ export default function LiveTyping({ pair }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function SuggestionList({ title, items, onPick, highlight = false }) {
+  return (
+    <div className={highlight ? "sugg-list aware" : "sugg-list"}>
+      <p className="sugg-title">{title}</p>
+      {items.map((s) => (
+        <button
+          key={s.w}
+          className={s.lang === "en" ? "sugg en" : "sugg other"}
+          onClick={() => onPick(s.w)}
+          title={`score ${s.score}`}
+        >
+          {s.w}
+        </button>
+      ))}
     </div>
   );
 }

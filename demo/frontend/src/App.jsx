@@ -13,7 +13,7 @@ const TABS = [
 
 export default function App() {
   const [tab, setTab] = useState("live");
-  const [pair, setPair] = useState("en-es");
+  const [pair, setPair] = useState("en-ko"); // the official demo is en-ko only
 
   return (
     <div className="app">

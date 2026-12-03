@@ -116,3 +116,19 @@ export async function mockCompare(pair, text) {
   const mbert = xlmr.map((p) => (p >= 0.5 ? p - 0.05 : p + 0.01));
   return { words, langs, models: { baseline, xlmr, mbert } };
 }
+
+// POST /suggest → {next, p_next_other, plain, aware}: a fixed word list per language, switch-aware order from mockPredict
+const MOCK_WORDS = {
+  en: ["the", "and", "really", "because", "so"],
+  other: ["그리고", "그래서", "정말", "하지만", "우리"],
+};
+
+export async function mockSuggest(pair, text, k = 5) {
+  const { words, next_lang } = await mockPredict(pair, text);
+  const last = words[words.length - 1];
+  const cur = last ? last.lang : "en";
+  const tag = (lang) => (lang === "en" ? MOCK_WORDS.en : MOCK_WORDS.other).map((w, i) => ({ w, lang, score: 0.3 / (i + 1) }));
+  const plain = tag(cur);
+  const aware = next_lang === cur ? plain : tag(next_lang);
+  return { next: null, p_next_other: next_lang === cur ? 0.1 : 0.9, plain: plain.slice(0, k), aware: aware.slice(0, k) };
+}

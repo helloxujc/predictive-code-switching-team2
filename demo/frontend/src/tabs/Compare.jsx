@@ -13,6 +13,7 @@ const MODELS = [
 const EXAMPLES = {
   "en-es": "I was going to the store pero no tenía dinero, so I went home.",
   "en-fr": "Je pense que c'est une bonne idée, but we need more time pour finir.",
+  "en-ko": "요즘 iPhone 카메라가 정말 좋아졌어요. But the battery still dies too fast.",
 };
 
 // Every cell gets some orange; above the threshold it jumps to bright orange
@@ -103,10 +104,11 @@ export default function Compare({ pair }) {
             </thead>
             <tbody>
               {MODELS.map((m) => {
-                const t = THRESHOLDS[m.key]; // this model's threshold
+                const t = data.thresholds?.[m.key] ?? THRESHOLDS[m.key]; // this model's threshold, from the backend
                 const probs = data.models[m.key];
-                const caught = switchIdx.filter((i) => probs[i] >= t).length;
-                const falseAlarms = probs.filter((p, i) => p >= t && !switchSet.has(i) && i < probs.length - 1).length;
+                if (!probs) return null; // this model is not loaded on the backend
+                const caught = switchIdx.filter((i) => probs[i] > t).length;
+                const falseAlarms = probs.filter((p, i) => p > t && !switchSet.has(i) && i < probs.length - 1).length;
                 return (
                   <tr key={m.key}>
                     <th className="row-label">

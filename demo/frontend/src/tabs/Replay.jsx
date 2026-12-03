@@ -15,7 +15,7 @@ const CS_TYPE_LABELS = {
 
 // Compare the prediction made after word i with what actually happened
 function outcome(sentence, i) {
-  const predicted = sentence.p_switch[i] >= THRESHOLD;
+  const predicted = sentence.p_switch[i] > (sentence.threshold ?? THRESHOLD); // the checkpoint's own threshold
   const actual = sentence.gold_switch[i] === 1;
   if (predicted && actual) return "caught";
   if (predicted && !actual) return "falseAlarm";
@@ -145,7 +145,7 @@ export default function Replay({ pair }) {
         <span>Model says next word:</span>
         {done ? (
           <span className="badge-pred">end of sentence</span>
-        ) : nextP >= THRESHOLD ? (
+        ) : nextP > (sentence.threshold ?? THRESHOLD) ? (
           <span className="badge-pred switch">
             ⚡ SWITCH <small>p={nextP.toFixed(2)}</small>
           </span>
