@@ -1,4 +1,8 @@
 .idea
 models
 data/*.pkl
+data/*.pt
 checkpoints/
+demo/backend/assets/
+__pycache__/
+.pytest_cache/
