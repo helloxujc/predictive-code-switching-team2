@@ -2,3 +2,4 @@
 models
 data/*.pkl
 checkpoints/
+.DS_Store
