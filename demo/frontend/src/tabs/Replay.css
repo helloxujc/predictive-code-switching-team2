@@ -1,0 +1,148 @@
+.replay-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.replay-header select {
+  background: var(--bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+.cs-type {
+  margin: -8px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* Words and hidden slots */
+.replay-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 40px 14px;
+  min-height: 120px;
+  padding-top: 28px;
+  font-size: 36px;
+}
+
+.rword {
+  position: relative;
+}
+
+.rword.en {
+  color: var(--blue);
+}
+
+.rword.other {
+  color: var(--orange);
+}
+
+.mark {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mark.good {
+  color: var(--green);
+}
+
+.mark.bad {
+  color: var(--red);
+}
+
+.slot {
+  width: 64px;
+  height: 56px;
+  border-radius: 10px;
+  background: var(--card-border);
+  opacity: 0.5;
+}
+
+.slot.next {
+  background: transparent;
+  border: 2px solid var(--purple);
+  opacity: 1;
+}
+
+/* Prediction and feedback */
+.prediction-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 32px;
+  font-size: 20px;
+}
+
+.badge-pred {
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: var(--bg);
+  font-weight: 700;
+}
+
+.badge-pred small {
+  margin-left: 6px;
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.badge-pred.switch {
+  color: var(--orange);
+}
+
+.badge-pred.same {
+  color: var(--blue);
+}
+
+.feedback {
+  margin: 12px 0 0;
+  font-size: 16px;
+}
+
+.feedback.good {
+  color: var(--green);
+}
+
+.feedback.bad {
+  color: var(--red);
+}
+
+.feedback.neutral {
+  color: var(--muted);
+}
+
+/* Scoreboard */
+.scoreboard {
+  display: flex;
+  gap: 48px;
+  margin-top: 28px;
+}
+
+.score-label {
+  display: block;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.score-value {
+  display: block;
+  font-size: 40px;
+  font-weight: 800;
+}
+
+/* Buttons */
+.controls {
+  display: flex;
+  gap: 12px;
+  margin-top: 28px;
+}
