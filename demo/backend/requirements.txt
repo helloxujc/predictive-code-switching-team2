@@ -1,0 +1,7 @@
+# Server-only dependencies (Docker). Local development uses the project's `uv sync --extra demo`.
+# torch is installed separately (CPU wheel) in the Dockerfile.
+transformers>=5.20.0
+wordfreq>=3.1.1
+numpy
+fastapi
+uvicorn[standard]
