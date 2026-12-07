@@ -4,7 +4,7 @@ CS6140 Machine Learning
 
 **Team 2**: Hsien-Yu Yang, Jiachen Xu, Xinyi Zhang, Zihan Xiong
 
-**Project Update 2 submission**
+**Final project submission**
 
 The goal is to predict, from the historical prefix `x_1, ..., x_t` only, (i) whether the next token `x_{t+1}` belongs to a different language than `x_t` (binary **switch** label `y_sw`) and (ii) the length bin of the upcoming same-language burst (3-class **duration** label `y_dur` ∈ {0: 1–2 tok, 1: 3–6 tok, 2: 7+ tok}). We evaluate universality across 13 typologically diverse English–X pairs on the SwitchLingua corpus.
 
@@ -12,7 +12,7 @@ The goal is to predict, from the historical prefix `x_1, ..., x_t` only, (i) whe
 
 | File | Purpose |
 |---|---|
-| `streaming_dataloader.ipynb` | End-to-end Update 1 pipeline: dataset loading, LID, label generation, sub-word alignment, streaming DataLoader, and the naive baseline. |
+| `streaming_dataloader.ipynb` | End-to-end pipeline: dataset loading, LID, label generation, sub-word alignment, full-sequence streaming DataLoader, the naive baseline, and the causal multitask models (XLM-R and mBERT; 13-pair multilingual and the en-ko per-pair study in Section 9). |
 | `pyproject.toml` / `uv.lock` | Python 3.12 environment (datasets, transformers, torch, lingua-language-detector, wordfreq, pandas, matplotlib). |
 
 ## Language pairs
@@ -33,7 +33,7 @@ The goal is to predict, from the historical prefix `x_1, ..., x_t` only, (i) whe
 - **en–ms** (Malay, Latin script)
 - **en–fil** (Filipino, Latin script)
 
-## Pipeline (Update 1)
+## Pipeline
 
 ```
 SwitchLingua text (single- + multi-turn)
@@ -41,10 +41,10 @@ SwitchLingua text (single- + multi-turn)
   → word-level LID (Unicode script OR Zipf-frequency margin for Latin pairs)
   → predictive labels y_sw, y_dur (last word of each turn is masked with -100)
   → sub-word alignment (labels on the last sub-word of each word)
-  → Streaming DataLoader yielding left-padded prefix windows [x_{t-N+1}, ..., x_t]
+  → full-sequence streaming DataLoader (one causal pass per row; prediction at every position)
 ```
 
-**Causal / prefix-only constraint.** Every training example is a left-padded prefix window ending at `t`, and the label is for `x_{t+1}`. In Update 2, the encoder receives only the observed prefix, so future tokens are excluded by the input window itself; no causal attention mask is used.
+**Causal / prefix-only constraint.** Each row is encoded as one full sequence, and the encoder runs with a model-level **look-ahead (causal) attention mask** (`is_decoder=True` + eager attention), so position `t` attends only to `x_1, ..., x_t` and never to `x_{t+1}` (**R-MODEL-2**). The two heads then predict `x_{t+1}` at every labeled position in a single pass; no per-position windowing is used.
 
 **Multi-turn dialogues.** Each speaker turn is labeled independently and the turns are joined with `</s>`, so prior turns act as prefix context. The last word of every turn is masked (`-100`) because the next token belongs to the other speaker and a change there reflects a speaker switch, not a code-switch.
 
@@ -65,95 +65,112 @@ Historical Update 1 anticipatory F1 of the switch class on the **test** split (s
 
 Update 1 mean F1 = **0.610**, σ_universality (sample, ddof=1) = **0.126** (six pairs).
 
-**Updated Update 2 baseline across all 13 pairs:** mean F1 = **0.579**, σ_universality (sample, ddof=1) = **0.104**. The historical table above is retained for comparison with Update 1.
+**Baseline across all 13 pairs:** mean F1 = **0.579**, σ_universality (sample, ddof=1) = **0.104**. The historical table above is retained for comparison with Update 1.
 
 Across all pairs a switch is 6–20× more likely right after punctuation than after non-punctuation tokens, so the baseline mostly fires at clause / sentence boundaries. See notebook Section 8 for per-pair precision/recall and top switch-triggering tokens.
 
-## Multitask model (Update 2)
+## Multitask model (XLM-R)
 
 Shared XLM-R (`xlm-roberta-base`) encoder with two linear heads (switch → 2, duration → 3), trained with the
 multitask loss `L = λ_sw · CE(switch) + λ_dur · CE(duration, ignore_index=-1)`. The prefix-only (causal)
-constraint is enforced by the streaming windows themselves: each example is the prefix `[x_1, …, x_t]` and the
-prediction is read at the last position, so `t` never sees `x_{t+1}`. Loss weights were selected by a val-F1
-sweep (`switch_pos_weight = 8`, `λ_dur = 0.5`); the final model is trained for 6,000 optimizer steps of 8 × 4
-windows on a Colab T4 GPU.
+constraint is enforced by the encoder's look-ahead attention mask, so `t` never sees `x_{t+1}`. Loss weights were
+selected by a val-F1 sweep (`switch_pos_weight = 3`, `λ_dur = 0.5`); the final model is trained for **1 epoch** of
+full-sequence causal batches (effective batch 32 ≈ 2,100 optimizer steps), best-val checkpoint, on a Colab T4 GPU.
 
 Anticipatory switch F1 (**R-EVAL-1**) and duration accuracy (**R-EVAL-2**) on the full **test** split, across 13
 English–X pairs (**R-EVAL-4**):
 
 | pair | switch F1 | dur acc |
 |---|---:|---:|
-| en-ar  | **0.716** | 0.602 |
-| en-hi  | **0.667** | 0.652 |
-| en-yue | **0.555** | 0.674 |
-| en-zh  | **0.579** | 0.738 |
-| en-ja  | **0.612** | 0.787 |
-| en-ko  | **0.817** | 0.689 |
-| en-ru  | **0.683** | 0.648 |
-| en-es  | **0.703** | 0.674 |
-| en-fr  | **0.790** | 0.679 |
-| en-de  | **0.747** | 0.675 |
-| en-vi  | **0.693** | 0.674 |
-| en-ms  | **0.633** | 0.628 |
-| en-fil | **0.479** | 0.536 |
+| en-ar  | **0.761** | 0.658 |
+| en-hi  | **0.719** | 0.720 |
+| en-yue | **0.605** | 0.697 |
+| en-zh  | **0.667** | 0.780 |
+| en-ja  | **0.711** | 0.821 |
+| en-ko  | **0.855** | 0.720 |
+| en-ru  | **0.726** | 0.678 |
+| en-es  | **0.739** | 0.701 |
+| en-fr  | **0.823** | 0.718 |
+| en-de  | **0.781** | 0.715 |
+| en-vi  | **0.714** | 0.716 |
+| en-ms  | **0.650** | 0.652 |
+| en-fil | **0.525** | 0.583 |
 
-Mean switch F1 = **0.667**, σ_universality (sample, ddof=1) = **0.095** (**R-EVAL-5**). The model beats the
-updated 13-pair token-lookup baseline (0.579) on switch F1 and is slightly more consistent across pairs (σ 0.095 vs. 0.104). The lowest-F1 pairs are en-fil, en-yue, and en-zh; LID and tokenization differences may contribute, but require further analysis.
+Mean switch F1 = **0.714**, σ_universality (sample, ddof=1) = **0.088** (**R-EVAL-5**). The model beats the
+13-pair token-lookup baseline (0.579) on switch F1 and is more consistent across pairs (σ 0.088 vs. 0.104). The
+lowest-F1 pairs are en-fil, en-yue, and en-zh; LID and tokenization differences may contribute, but require further analysis.
 
 Macro-average across switch types, all pairs pooled (**R-EVAL-3**):
 
 | switch type | switch F1 | dur acc | dur macro-F1 |
 |---|---:|---:|---:|
-| inter-sentential | 0.718 | 0.768 | 0.609 |
-| intra-sentential | 0.554 | 0.559 | 0.525 |
-| extra-sentential / tag | 0.707 | 0.693 | 0.564 |
-| **macro-average** | **0.659** | **0.673** | **0.566** |
+| inter-sentential | 0.747 | 0.795 | 0.629 |
+| intra-sentential | 0.616 | 0.622 | 0.567 |
+| extra-sentential / tag | 0.758 | 0.723 | 0.605 |
+| **macro-average** | **0.707** | **0.713** | **0.600** |
 
 Intra-sentential switches (a switch inside one sentence) are the hardest for both metrics, as expected.
 
-## mBERT multitask model (Update 2)
+## mBERT multitask model
 
-Same dual-head architecture, loss and training settings as the XLM-R model above (`switch_pos_weight = 8`,
-`λ_dur = 0.5`, `lr = 2e-5`, 6,000 optimizer steps of 8 × 4 windows), with `bert-base-multilingual-cased` as the
-shared encoder. The mBERT tokenizer is extended with 241 train-split Han characters it cannot encode (`MBERT_ADDED`,
-mostly Cantonese), and the embedding matrix is resized to match (119,788 entries). The code is in notebook Section 6,
-"mBERT multitask model"; the model was trained on a Colab T4 GPU.
+Same dual-head architecture, loss and training settings as the XLM-R model above (`switch_pos_weight = 3`,
+`λ_dur = 0.5`, `lr = 2e-5`, 1 epoch of full-sequence causal batches, effective batch 32), with
+`bert-base-multilingual-cased` as the shared encoder. The mBERT tokenizer is extended with 241 train-split Han
+characters it cannot encode (`MBERT_ADDED`, mostly Cantonese), and the embedding matrix is resized to match
+(119,788 entries). The code is in the notebook's "mBERT multitask model" section; the model was trained on a Colab T4 GPU.
 
 Anticipatory switch F1 and duration accuracy on the full **test** split:
 
 | pair | switch F1 | dur acc |
 |---|---:|---:|
-| en-ar  | **0.721** | 0.600 |
-| en-hi  | **0.623** | 0.697 |
-| en-yue | **0.538** | 0.648 |
-| en-zh  | **0.605** | 0.698 |
-| en-ja  | **0.621** | 0.757 |
-| en-ko  | **0.824** | 0.665 |
-| en-ru  | **0.682** | 0.614 |
-| en-es  | **0.716** | 0.654 |
-| en-fr  | **0.809** | 0.678 |
-| en-de  | **0.743** | 0.673 |
-| en-vi  | **0.689** | 0.674 |
-| en-ms  | **0.605** | 0.594 |
-| en-fil | **0.495** | 0.497 |
+| en-ar  | **0.761** | 0.656 |
+| en-hi  | **0.708** | 0.715 |
+| en-yue | **0.603** | 0.695 |
+| en-zh  | **0.674** | 0.779 |
+| en-ja  | **0.678** | 0.818 |
+| en-ko  | **0.854** | 0.729 |
+| en-ru  | **0.725** | 0.673 |
+| en-es  | **0.745** | 0.704 |
+| en-fr  | **0.825** | 0.720 |
+| en-de  | **0.773** | 0.715 |
+| en-vi  | **0.719** | 0.717 |
+| en-ms  | **0.649** | 0.651 |
+| en-fil | **0.531** | 0.592 |
 
-Mean switch F1 = **0.667**, σ_universality (sample, ddof=1) = **0.098**. Macro-average across switch types
+Mean switch F1 = **0.711**, σ_universality (sample, ddof=1) = **0.087**. Macro-average across switch types
 (**R-EVAL-3**), all pairs pooled:
 
 | switch type | switch F1 | dur acc | dur macro-F1 |
 |---|---:|---:|---:|
-| inter-sentential | 0.713 | 0.760 | 0.541 |
-| intra-sentential | 0.545 | 0.553 | 0.474 |
-| extra-sentential / tag | 0.708 | 0.675 | 0.527 |
-| **macro-average** | **0.655** | **0.662** | **0.514** |
+| inter-sentential | 0.740 | 0.798 | 0.629 |
+| intra-sentential | 0.611 | 0.622 | 0.569 |
+| extra-sentential / tag | 0.756 | 0.719 | 0.595 |
+| **macro-average** | **0.703** | **0.713** | **0.598** |
 
-Both models are now scored on the full test split, so the two tables are directly comparable. They tie on mean
-switch F1 (0.667); XLM-R has the slightly lower σ_universality (0.095 vs 0.098), i.e. the marginally more
+Both models are scored on the full test split, so the two tables are directly comparable. They are essentially
+tied on mean switch F1 (XLM-R 0.714, mBERT 0.711); mBERT has the slightly **lower** σ_universality (0.087 vs.
+0.088 on the full test, 0.086 vs. 0.088 on the shared `row`/`word_id` positions), i.e. the marginally more
 "universal" predictor (**R-EVAL-5**). mBERT emits one token per Han character, so its position counts (`n`,
 printed in the notebook) are higher for yue / zh / ja, but the underlying test rows are the same.
 
-The checkpoint (`checkpoints/mbert_multitask.pt`, 680 MB) and the extended tokenizer (`checkpoints/mbert_tokenizer`)
-are not in the repository (`checkpoints/` is git-ignored).
+The checkpoints and the extended tokenizer are written to a shared Google Drive folder during training and are not
+in the repository (`checkpoints/` is git-ignored).
+
+## en-ko per-pair study (Section 9)
+
+To test whether a dedicated specialist beats the multilingual predictor on a single pair, XLM-R and mBERT are also
+trained on **en-ko only** (`pairs=["en-ko"]`, same causal architecture, up to 10 epochs with best-val early
+stopping and a val-tuned switch threshold). Anticipatory switch F1 on the en-ko **test** split:
+
+| model | en-ko switch F1 | dur acc |
+|---|---:|---:|
+| token-lookup baseline (xlmr / mbert) | 0.759 / 0.760 | ≈0.64 |
+| 13-pair multilingual (on en-ko) | 0.855 / 0.854 | 0.720 / 0.729 |
+| **en-ko specialist (best)** | **0.865 / 0.868** | 0.736 / 0.718 |
+
+The en-ko specialists only marginally outperform the 13-pair multilingual models on en-ko (0.865 vs. 0.855 for
+XLM-R, 0.868 vs. 0.854 for mBERT), i.e. joint multilingual training gives up almost nothing on this pair — evidence
+for the universality claim.
 
 ## Running the notebook
 
@@ -171,20 +188,16 @@ huggingface-cli login
 uv run jupyter lab streaming_dataloader.ipynb
 ```
 
-Then run the cells top-to-bottom. The notebook loads SwitchLingua, builds the splits, generates labels, aligns sub-words, and includes the baseline and Update 2 multitask experiments. Training the models requires substantial GPU time; the mBERT checkpoint and tokenizer are not included in the repository.
+Then run the cells top-to-bottom. The notebook loads SwitchLingua, builds the splits, generates labels, aligns sub-words, and includes the baseline and the multitask experiments. On Colab, preprocessing is cached to Google Drive so the four training runs (XLM-R / mBERT multilingual, en-ko XLM-R / mBERT) can each run in their own short session. Training the models requires GPU time; the checkpoints and tokenizer are not included in the repository.
 
-## Plan for Next
+## Summary
 
-So far we have expanded the pipeline to 13 language pairs, improved Romanized Hindi labeling, trained XLM-R and mBERT multitask models, and evaluated both on the full test split. Next we plan to:
+The pipeline covers 13 language pairs with improved romanized-Hindi labeling, a model-level causal multitask
+architecture (full-sequence passes rather than per-position windows), and XLM-R / mBERT models trained for one full
+epoch and evaluated on the full test split, plus an en-ko per-pair study. Both backbones beat the token-lookup
+baseline and are close to each other in mean F1 and cross-pair variance, with mBERT marginally more uniform.
 
-**Improve training efficiency and convergence analysis.**
-- Replace repeated prefix encoding with longer sequence passes using causal attention masks where appropriate, and train for more steps. Each current model has processed only about 5% of one pass through the training pool.
-- Log averaged training losses and validation metrics. Current loss curves fluctuate partly because each logged value comes from a single micro-batch of eight windows; zero duration loss can occur when a batch contains no switches.
-
-**Evaluate multitask learning and data partitions.**
-- Compare joint multitask training against single-task models.
-- Test punctuation kept vs. stripped and single-turn vs. multi-turn settings; explore window lengths and other partitions if time permits.
-
-**Analyze difficult cases.**
-- Investigate intra-sentential switches and weaker language pairs (en-fil, en-yue, en-zh).
-- Report switch F1, duration accuracy, and cross-language F1 variation, including error examples.
+Remaining work and known limitations:
+- Intra-sentential switches and the weakest pairs (en-fil, en-yue, en-zh) stay below the others; error analysis of LID and tokenization on these is ongoing.
+- Romanized Hindi, one-word-per-Han-character durations, CJK punctuation attaching to the following Latin word, and the heuristic Latin-pair LID (lowest agreement on en-fil / en-ms) are documented label-level limitations.
+- The loaders also support punctuation `strip`, the `sequential` regime, and `multilingual` vs. `per_pair` setups beyond the runs reported here.
